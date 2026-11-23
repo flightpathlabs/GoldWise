@@ -547,6 +547,96 @@ end
 
 -- Housekeeping ----------------------------------------------------------------
 
+-- Adds what one tracked item's record knows to another's. On a day both
+-- have, the stray's last price stands: strays are filed while the realm
+-- name is missing, which is always the later of the two.
+local function FoldRecord(into, from)
+    for day, entry in pairs(from.days or {}) do
+        local mine = into.days[day]
+        if mine then
+            mine[LOW] = math.min(mine[LOW], entry[LOW])
+            mine[HIGH] = math.max(mine[HIGH], entry[HIGH])
+            mine[LAST], mine[QUANTITY] = entry[LAST], entry[QUANTITY]
+        else
+            into.days[day] = entry
+        end
+    end
+
+    for _, reading in ipairs(from.recent or {}) do
+        table.insert(into.recent, reading)
+    end
+    table.sort(into.recent, function(a, b)
+        return a[1] < b[1]
+    end)
+    while #into.recent > RECENT_LIMIT do
+        table.remove(into.recent, 1)
+    end
+
+    if from.depth and (not into.depth or from.depth.at > into.depth.at) then
+        into.depth = from.depth
+    end
+end
+
+--- Moves everything filed under one market into another, and forgets the
+--- first. For prices filed under the wrong name, when the game left out
+--- the realm and with it the ruleset. What both know is put together.
+---@param fromKey string
+---@param intoKey string
+function Ledger.FoldMarket(fromKey, intoKey)
+    local from = ns.db.markets[fromKey]
+    if type(from) ~= "table" or fromKey == intoKey then
+        return
+    end
+    local into = ns.MarketData(intoKey)
+
+    for itemID, record in pairs(from.tracked or {}) do
+        local mine = into.tracked[itemID]
+        if mine then
+            FoldRecord(mine, record)
+        else
+            into.tracked[itemID] = record
+        end
+    end
+
+    -- Days read in full, counted before the snapshots are put together
+    -- so a day both read counts once.
+    local shared = 0
+    for day in pairs(from.daily or {}) do
+        if into.daily[day] then
+            shared = shared + 1
+        end
+    end
+    into.daysRead = (into.daysRead or SnapshotCount(into))
+        + (from.daysRead or SnapshotCount(from))
+        - shared
+
+    -- A day both read keeps the fuller snapshot.
+    for day, snapshot in pairs(from.daily or {}) do
+        if not into.daily[day] or #snapshot > #into.daily[day] then
+            into.daily[day] = snapshot
+        end
+    end
+    into.lastScan = math.max(into.lastScan or 0, from.lastScan or 0)
+    if into.lastScan == 0 then
+        into.lastScan = nil
+    end
+
+    -- What other players said, the newer word for each item.
+    if type(from.heard) == "table" then
+        into.heard = type(into.heard) == "table" and into.heard or {}
+        for itemID, entry in pairs(from.heard) do
+            local mine = into.heard[itemID]
+            if not mine or (entry[3] or 0) > (mine[3] or 0) then
+                into.heard[itemID] = entry
+            end
+        end
+    end
+
+    ns.db.markets[fromKey] = nil
+    latest[fromKey], latest[intoKey] = nil, nil
+    ns.Publish("PRICES_CHANGED", intoKey)
+end
+
 -- Once per login, drop tracked history older than the player wants kept.
 -- Only at login, and not the moment the setting changes, so a slip of the
 -- mouse in the options can't throw away months of prices.

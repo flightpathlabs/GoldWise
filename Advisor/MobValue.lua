@@ -15,10 +15,19 @@ local MobValue = {}
 ns.MobValue = MobValue
 
 -- Fewer kills than this and the figures come from similar creatures.
+-- Without enough of those, there's no figure at all, only what's been
+-- looted so far: a kill or two says too little to put a price on.
 local FEW_KILLS = 3
 
--- Kills needed before an estimate is shown without a "~".
-local CONFIDENT_KILLS = 10
+-- Kills of similar creatures, together, needed before they can lend a
+-- figure. Fewer, and the guess would be as shaky as one kill of its own.
+local GUESS_KILLS = 25
+
+-- How sure a figure is, from the creature's own kills: a rough idea from
+-- FEW_KILLS on, then surer at each of these. A borrowed figure is only
+-- ever a rough idea.
+MobValue.TOO_SOON, MobValue.ROUGH = 0, 1
+local SURER_AT = { 10, 30, 75 }
 
 -- How far apart in level two creatures can be and still be alike.
 local LEVEL_SPREAD = 2
@@ -448,15 +457,40 @@ local function Estimate(pool, own, guess, level, creatureType, npcID)
     -- estimate itself. Both are widened by how unsure a handful of kills
     -- leaves us, which falls away with the square root of the kills, as
     -- an average's error does.
+    local kills = own and own.kills or 0
+    local sure = MobValue.ROUGH
+    if not guess then
+        for step, needed in ipairs(SURER_AT) do
+            if kills >= needed then
+                sure = MobValue.ROUGH + step
+            end
+        end
+    end
+
     local margin = guess and WIDEST_MARGIN or math.min(WIDEST_MARGIN, 1 / math.sqrt(pool.kills))
     local low = math.min(value, vendorOnly) * (1 - margin)
     local high = value * (1 + margin)
+
+    -- A kill or two of its own and nothing like it to lean on: what was
+    -- looted is worth showing, but not as a price.
+    if not guess and kills < FEW_KILLS then
+        return {
+            kills = kills,
+            skins = own and own.skins or 0,
+            guess = false,
+            sure = MobValue.TOO_SOON,
+            copper = math.floor(copper + 0.5),
+            drops = drops,
+            skinned = skinned,
+        }
+    end
 
     return {
         value = math.floor(value + 0.5),
         low = math.floor(low),
         high = math.ceil(high),
-        kills = own and own.kills or 0,
+        sure = sure,
+        kills = kills,
         skins = own and own.skins or 0,
         guess = guess,
         copper = math.floor(copper + 0.5),
@@ -484,8 +518,11 @@ end
 ---@param level number|nil         the creature's level, for finding similar
 ---        ones when this one has few kills; its last seen level if left out
 ---@param creatureType string|nil  as UnitCreatureType gives it
----@return table|nil estimate  { value, low, high, kills, skins, guess,
----        copper, drops, skinned }, all money in copper per kill. drops and
+---@return table|nil estimate  { value, low, high, sure, kills, skins,
+---        guess, copper, drops, skinned }, all money in copper per kill.
+---        sure is how far to trust it: MobValue.TOO_SOON, when value, low
+---        and high are missing and only what was looted is there, then
+---        MobValue.ROUGH and up to three steps surer. drops and
 ---        skinned are lists of { itemID, chance, quantity, each }, biggest
 ---        earners first: chance runs from 0 to 1, quantity is how many
 ---        when it drops, and each is what one is worth. One entry in drops
@@ -532,6 +569,9 @@ function MobValue.For(npcID, level, creatureType)
     end
 
     local pool = Similar(npcID, level, creatureType)
+    if pool and pool.kills < GUESS_KILLS then
+        pool = nil
+    end
     local guess = pool ~= nil
     pool = pool or NewPool()
     if own then
@@ -562,12 +602,15 @@ function MobValue.ForUnit(unit)
     return MobValue.For(npcID, level, creatureType)
 end
 
---- Whether an estimate rests on enough of the creature's own kills to be
---- shown as it is, without a "~" in front.
----@param estimate table|nil  from MobValue.For
----@return boolean
-function MobValue.Confident(estimate)
-    return estimate ~= nil and not estimate.guess and estimate.kills >= CONFIDENT_KILLS
+--- The creature's own kills each step of sureness needs, roughest first,
+--- for saying how many more it takes.
+---@return table kills  { [MobValue.ROUGH] = 3, [MobValue.ROUGH + 1] = 10, ... }
+function MobValue.KillsFor()
+    local needed = { [MobValue.ROUGH] = FEW_KILLS }
+    for step, kills in ipairs(SURER_AT) do
+        needed[MobValue.ROUGH + step] = kills
+    end
+    return needed
 end
 
 -- Forgetting -----------------------------------------------------------------

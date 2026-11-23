@@ -77,7 +77,28 @@ end
 -- Whether to hedge: a guess from similar creatures, or too few of this
 -- one's own kills to go on.
 local function IsRough(estimate)
-    return estimate.guess or not ns.MobValue.Confident(estimate)
+    return (estimate.sure or 0) <= ns.MobValue.ROUGH
+end
+
+-- How sure a figure is, told the way loot is: grey for a rough idea, then
+-- green, blue and purple as the kills behind it mount up. Each is the
+-- colour of that quality of item.
+local SURENESS = {
+    { quality = 0, words = "a rough idea" },
+    { quality = 2, words = "fairly sure" },
+    { quality = 3, words = "sure" },
+    { quality = 4, words = "very sure" },
+}
+
+local function Sureness(estimate)
+    return SURENESS[estimate.sure or 0]
+end
+
+-- The colour of a figure, as { r, g, b }.
+local function SureColour(estimate)
+    local step = Sureness(estimate)
+    local r, g, b = C_Item.GetItemQualityColor(step and step.quality or 0)
+    return { r or 0.62, g or 0.62, b or 0.62 }
 end
 
 -- Money, rounded --------------------------------------------------------------
@@ -171,6 +192,17 @@ local function DropRow(drop, prefix)
     return "  " .. (prefix or "") .. name, table.concat(parts, "  ")
 end
 
+-- A drop's row before there's a figure: how often it was actually seen,
+-- "1 of 2 kills", rather than a chance two kills can't tell.
+local function SeenRow(drop, kills)
+    local name = DropName(drop)
+    if not name then
+        return nil
+    end
+    local times = math.max(1, math.floor(drop.chance * kills + 0.5))
+    return "  " .. name, ("%d of %d"):format(times, kills)
+end
+
 local function AddRow(tooltip, left, right)
     local muted = Theme.MUTED
     tooltip:AddDoubleLine(left, right, muted[1], muted[2], muted[3], muted[1], muted[2], muted[3])
@@ -208,42 +240,73 @@ local function OnUnitTooltip(tooltip, data)
 
     -- Rebuilt several times a second while the mouse rests here, but
     -- MobValue keeps its answers, so asking again is cheap.
-    local estimate = Estimate(unit)
-    if estimate then
+    -- What's been looted so far is worth showing even before there's a
+    -- figure to go with it.
+    local estimate = ns.MobValue and ns.MobValue.ForUnit(unit)
+    local tooSoon = estimate and not estimate.value and (estimate.kills or 0) > 0
+    if estimate and ((estimate.value or 0) > 0 or tooSoon) then
         AddValueLines(tooltip, estimate)
     end
 end
 
 function AddValueLines(tooltip, estimate)
     local coin = Theme.COIN
-    local rough = IsRough(estimate)
-
-    -- "~38s a kill" is written as the nameplate writes it.
-    local headline = (rough and "~%s a kill" or "About %s a kill"):format(Rough(estimate.value))
-    tooltip:AddDoubleLine(OURS, headline, coin[1], coin[2], coin[3], 1, 1, 1)
-
-    -- Where the figure comes from, so a guess isn't taken for a promise.
-    -- The kills are always this creature's own, even in a guess.
     local kills = estimate.kills or 0
-    local source
-    if estimate.guess then
-        source = "A guess from similar creatures"
-        if kills > 0 then
-            source = ("%s and your %s"):format(source, KillsText(kills))
-        end
-    elseif rough then
-        source = ("From %s, so only a rough idea"):format(KillsText(kills))
+    local tooSoon = not estimate.value
+
+    if tooSoon then
+        -- Nothing to price yet: say so, and how far off a figure is.
+        local more = ns.MobValue.KillsFor()[ns.MobValue.ROUGH] - kills
+        tooltip:AddDoubleLine(
+            OURS,
+            "Too soon to say",
+            coin[1],
+            coin[2],
+            coin[3],
+            unpack(Theme.MUTED)
+        )
+        tooltip:AddLine(
+            ("%s so far. A figure after %d more."):format(KillsText(kills), math.max(1, more)),
+            unpack(Theme.MUTED)
+        )
     else
-        source = ("From %s"):format(KillsText(kills))
+        -- "~38s a kill" is written as the nameplate writes it, in the
+        -- colour of how sure it is.
+        local rough = IsRough(estimate)
+        local headline = (rough and "~%s a kill" or "About %s a kill"):format(Rough(estimate.value))
+        local colour = SureColour(estimate)
+        tooltip:AddDoubleLine(OURS, headline, coin[1], coin[2], coin[3], unpack(colour))
+
+        -- Where the figure comes from, so a guess isn't taken for a
+        -- promise. The kills are always this creature's own, even in a
+        -- guess.
+        local source
+        if estimate.guess then
+            source = "A rough guess from similar creatures"
+            if kills > 0 then
+                source = ("%s and your %s"):format(source, KillsText(kills))
+            end
+        else
+            source = ("From %s: %s"):format(KillsText(kills), Sureness(estimate).words)
+        end
+        tooltip:AddLine(source, unpack(Theme.MUTED))
     end
-    tooltip:AddLine(source, unpack(Theme.MUTED))
 
     local shown = 0
     for _, drop in ipairs(estimate.drops or {}) do
         if shown >= MAX_DROPS then
             break
         end
-        local left, right = DropRow(drop)
+        -- Before there's a figure, only what was actually found: the
+        -- world drops line is a rate borrowed from around its level.
+        local left, right
+        if tooSoon then
+            if not drop.world then
+                left, right = SeenRow(drop, kills)
+            end
+        else
+            left, right = DropRow(drop)
+        end
         if left then
             AddRow(tooltip, left, right)
             shown = shown + 1
@@ -259,7 +322,14 @@ function AddValueLines(tooltip, estimate)
         if shown >= MAX_SKINS then
             break
         end
-        local left, right = DropRow(skin, "Skinned: ")
+        local left, right
+        if tooSoon then
+            left = DropName(skin)
+            left = left and ("  Skinned: " .. left)
+            right = left and "seen"
+        else
+            left, right = DropRow(skin, "Skinned: ")
+        end
         if left then
             AddRow(tooltip, left, right)
             shown = shown + 1
@@ -374,9 +444,9 @@ local function UpdatePlate(unit)
     local amount, coin = Short(estimate.value)
     frame.Text:SetText((rough and "~" or "") .. amount)
     frame.Icon:SetAtlas(coin)
-    -- Plain white for a figure from the creature's own kills, quieter
-    -- for one that's only a guess. The coin says what it's counted in.
-    frame.Text:SetTextColor(unpack(rough and Theme.MUTED or { 0.9, 0.9, 0.9 }))
+    -- Coloured by how sure it is, grey to purple. The coin says what
+    -- it's counted in.
+    frame.Text:SetTextColor(unpack(SureColour(estimate)))
     frame:SetWidth(frame.Text:GetStringWidth() + 1 + COIN_SIZE)
     frame:Show()
 end
@@ -448,11 +518,10 @@ local function Chip(unit)
     end
     local rough = IsRough(estimate)
     local amount, coin = Short(estimate.value)
-    local muted = Theme.MUTED
     return {
         text = (rough and "~" or "") .. amount,
         atlas = coin,
-        colour = rough and { muted[1], muted[2], muted[3] } or { 0.9, 0.9, 0.9 },
+        colour = SureColour(estimate),
         tooltip = function(tooltip)
             AddValueLines(tooltip, estimate)
         end,

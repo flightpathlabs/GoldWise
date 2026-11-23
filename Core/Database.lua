@@ -211,12 +211,45 @@ local function EnsureTable(db, key)
     return db[key]
 end
 
+-- The realm this character was filed under before the game stopped saying,
+-- read from the keys of the saved characters ("Bjorn-CAMWOW US1 Realm 1
+-- PvE"). Failing that, the one realm every known character shares. Nil if
+-- the characters don't settle it.
+local function RealmFromRoster()
+    local roster = ns.db and ns.db.characters
+    if type(roster) ~= "table" then
+        return nil
+    end
+
+    local me = UnitName("player")
+    local mine, everyone = {}, {}
+    for key in pairs(roster) do
+        local who, where = tostring(key):match("^([^-]+)%-(.+)$")
+        if where then
+            everyone[where] = true
+            if who == me then
+                mine[where] = true
+            end
+        end
+    end
+
+    local function OnlyOne(set)
+        local found = next(set)
+        if found and next(set, found) == nil then
+            return found
+        end
+    end
+    return OnlyOne(mine) or OnlyOne(everyone)
+end
+
 --- The realm's name, which on Forever also carries the ruleset ("CAMWOW
---- US1 Realm 1 PvE"). The game can give it as blank for a while after
---- logging in, and records filed under a blank realm turned up as a
---- second "Bjorn" beside the first. So the last name seen is kept and
---- stands in until the game says it again.
----@return string realm  "" only if the game has never said
+--- US1 Realm 1 PvE"). The game can give it as blank, for a while after
+--- logging in or for a whole session, and records filed under a blank
+--- realm turned up as a second "Bjorn" beside the first, with prices
+--- filed under a market of unknown ruleset. So the last name seen is kept
+--- and stands in until the game says it again, and before there is one
+--- the saved characters say where this one lives.
+---@return string realm  "" only if nothing has ever said
 function ns.RealmName()
     local realm = GetRealmName()
     if type(realm) == "string" and realm ~= "" then
@@ -225,7 +258,14 @@ function ns.RealmName()
         end
         return realm
     end
-    return ns.db and ns.db.realm or ""
+
+    if not ns.db then
+        return ""
+    end
+    if not ns.db.realm then
+        ns.db.realm = RealmFromRoster()
+    end
+    return ns.db.realm or ""
 end
 
 ns.OnEvent("ADDON_LOADED", function(name)

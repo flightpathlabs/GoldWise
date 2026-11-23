@@ -80,6 +80,19 @@ function Market.IsOpen()
     return openMarket ~= nil
 end
 
+--- The market that a key filed while the ruleset was unknown really is,
+--- now that it's known: "US-Unknown-Alliance" becomes "US-PvE-Alliance".
+---@param marketKey string
+---@return string|nil marketKey  nil for any other key, or while the
+---        ruleset is still unknown
+function Market.Proper(marketKey)
+    local region, faction = marketKey:match("^(.-)%-Unknown%-([^-]+)$")
+    local ruleset = Ruleset()
+    if region and ruleset ~= "Unknown" then
+        return ("%s-%s-%s"):format(region, ruleset, faction)
+    end
+end
+
 --- A short label for the market, fit to show the player.
 ---@param marketKey string
 ---@return string  e.g. "Alliance, PvE, US"

@@ -11,6 +11,20 @@ the `dev` branch.
 - **Goldwise's price beside another addon's, if you like.** Goldwise
   leaves its tooltip price off when Auctionator, Profession Atlas or the
   like already shows one. A new option shows it as well.
+- **Kill values say how sure they are.** The figure is grey while it's a
+  rough idea, then green, blue and purple as your kills of that creature
+  mount up. A creature killed only once or twice shows what it dropped
+  and no figure, and a guess from similar creatures needs plenty of their
+  kills behind it before it's shown at all.
+
+**Fixed**
+
+- **Price history looked to start again.** When the game left out the
+  realm's name, new prices were filed apart from the old ones, so charts
+  and the Assets tab showed only a few days. Goldwise now remembers which
+  world you're on, and puts the stray prices back with the rest at login.
+  The same goes for records kept for each character, such as the Money
+  tab's time spent.
 
 ## 0.6.0 (21 November 2026)
 

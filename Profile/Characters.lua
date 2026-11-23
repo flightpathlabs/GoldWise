@@ -218,13 +218,31 @@ local KEPT_PER_CHARACTER = {
     { "worth", "characters" },
     { "purse", "characters" },
     { "trade", "characters" },
+    { "activity", "characters" },
+    { "activity", "latest" },
 }
 
 -- Running totals: the two records are added together. Everything else is
 -- a snapshot, and the newer of the two stands, with what only the older
 -- one knew filled in, except for a session, which is one whole.
-local ADDED_UP = { purse = true, trade = true }
+local ADDED_UP = { purse = true, trade = true, activity = true }
 local WHOLE = { sessions = true }
+
+-- Lists of moments, oldest first: the two are put together in order.
+local LISTS = { latest = true }
+
+-- How many of the latest trades Trade keeps for each character.
+local TRADES_KEPT = 80
+
+-- Puts one list of moments ({ at, ... }, oldest first) into another.
+local function JoinInOrder(into, from)
+    for _, entry in ipairs(from) do
+        table.insert(into, entry)
+    end
+    table.sort(into, function(a, b)
+        return (a[1] or 0) < (b[1] or 0)
+    end)
+end
 
 -- Adds one book of totals into another, hour by hour and day by day. A
 -- character's coin at the end of an hour is a reading, not a sum, and
@@ -242,14 +260,21 @@ local function AddUp(into, from)
             into[key] = mine + value
         elseif type(value) == "table" and type(mine) == "table" then
             if key == "recent" then
-                -- The latest trades: both lists, newest first, as long
-                -- as the list is kept.
+                -- The latest trades: both lists, oldest first as Trade
+                -- keeps them, and no longer than it keeps them.
                 for _, entry in ipairs(value) do
                     table.insert(mine, entry)
                 end
                 table.sort(mine, function(a, b)
-                    return (a.at or 0) > (b.at or 0)
+                    return (a.at or 0) < (b.at or 0)
                 end)
+                while #mine > TRADES_KEPT do
+                    table.remove(mine, 1)
+                end
+            elseif key == "latest" then
+                -- Each trade of the last two days, { at, ... }: a list,
+                -- not a sum.
+                JoinInOrder(mine, value)
             else
                 AddUp(mine, value)
             end
@@ -270,6 +295,19 @@ end
 
 local function SeenAt(record)
     return type(record) == "table" and (record.seenAt or record.startedAt) or nil
+end
+
+-- The keys of a table kept by market that were filed under an unknown
+-- ruleset, gathered first so the table can be changed while going through
+-- them.
+local function StrayKeys(byMarket)
+    local found = {}
+    for marketKey in pairs(byMarket) do
+        if type(marketKey) == "string" and marketKey:find("-Unknown-", 1, true) then
+            table.insert(found, marketKey)
+        end
+    end
+    return found
 end
 
 local function FoldBlankRealms()
@@ -301,7 +339,9 @@ local function FoldBlankRealms()
                 if type(kept) ~= "table" then
                     tableOf[proper] = stray
                 elseif type(stray) == "table" then
-                    if ADDED_UP[path[1]] then
+                    if LISTS[path[#path]] then
+                        JoinInOrder(kept, stray)
+                    elseif ADDED_UP[path[1]] then
                         AddUp(kept, stray)
                     elseif (SeenAt(stray) or 0) > (SeenAt(kept) or 0) then
                         if not WHOLE[path[1]] then
@@ -328,21 +368,81 @@ local function FoldBlankRealms()
         end
     end
 
+    -- Prices read while the realm was blank were filed under a market of
+    -- unknown ruleset, and the history of everything looked to start
+    -- again. They go back with the rest.
+    local strays = {}
+    for marketKey in pairs(ns.db.markets) do
+        local proper = ns.Market.Proper(marketKey)
+        if proper then
+            strays[marketKey] = proper
+        end
+    end
+    for stray, proper in pairs(strays) do
+        ns.Ledger.FoldMarket(stray, proper)
+
+        -- What's known of listing there, kept per market. The newer
+        -- reading of the deposits stands.
+        local deposits = ns.db.deposits
+        if type(deposits) == "table" and deposits[stray] then
+            local kept = deposits[proper]
+            if type(kept) ~= "table" or (deposits[stray].at or 0) > (kept.at or 0) then
+                deposits[proper] = deposits[stray]
+            end
+            deposits[stray] = nil
+        end
+        if type(ns.db.feedHouses) == "table" then
+            ns.db.feedHouses[proper] = ns.db.feedHouses[proper] or ns.db.feedHouses[stray]
+            ns.db.feedHouses[stray] = nil
+        end
+    end
+
+    -- Recipes put up for resale there are on the proper market's shelves.
+    for _, lot in ipairs(type(ns.db.resales) == "table" and ns.db.resales or {}) do
+        if type(lot) == "table" and type(lot.market) == "string" then
+            lot.market = ns.Market.Proper(lot.market) or lot.market
+        end
+    end
+
     -- A character first seen while the realm was blank was put down at
     -- a market of unknown ruleset. Theirs is this one.
     for _, record in pairs(Roster()) do
         if type(record.market) == "string" and record.market:find("-Unknown-", 1, true) then
-            record.market = home
+            record.market = ns.Market.Proper(record.market) or home
         end
     end
-    -- And their listings there are a stale copy, read again at the next
-    -- visit to the auction house.
+    -- And their listings there are those of the proper market, where
+    -- the newer reading of the two stands. A listing whose ruleset still
+    -- can't be told is a stale copy, read again at the next visit.
     for _, listed in pairs(type(ns.db.listings) == "table" and ns.db.listings or {}) do
         if type(listed) == "table" and type(listed.markets) == "table" then
-            for marketKey in pairs(listed.markets) do
-                if marketKey:find("-Unknown-", 1, true) then
-                    listed.markets[marketKey] = nil
+            local markets = listed.markets
+            for _, marketKey in ipairs(StrayKeys(markets)) do
+                local proper = ns.Market.Proper(marketKey)
+                local stray, kept = markets[marketKey], markets[proper]
+                markets[marketKey] = nil
+                if proper and type(stray) == "table" then
+                    if type(kept) ~= "table" or (stray.seenAt or 0) > (kept.seenAt or 0) then
+                        markets[proper] = stray
+                    end
                 end
+            end
+        end
+    end
+
+    -- A session under way remembers which auction houses' listings it has
+    -- counted, by market. Those go by the proper name now.
+    for _, session in pairs(type(ns.db.sessions) == "table" and ns.db.sessions or {}) do
+        local seen = type(session) == "table"
+            and type(session.banksSeen) == "table"
+            and session.banksSeen.listed
+        if type(seen) == "table" then
+            for _, marketKey in ipairs(StrayKeys(seen)) do
+                local proper = ns.Market.Proper(marketKey)
+                if proper then
+                    seen[proper] = seen[proper] or seen[marketKey]
+                end
+                seen[marketKey] = nil
             end
         end
     end
