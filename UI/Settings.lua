@@ -340,6 +340,26 @@ ns.OnEvent("PLAYER_LOGIN", function()
         "The goblin delivers the same advice at full volume. The facts don't change."
     )
 
+    -- Last on the page, where people look for them: a way to report a
+    -- fault, and somewhere to send ideas. Both windows open over this one.
+    layout:AddInitializer(
+        CreateSettingsButtonInitializer("Something wrong?", "Report a problem", function()
+            ns.ShowReport()
+        end, function()
+            return "Gathers what's needed to track a fault down into a box you can copy, "
+                .. "and says where to paste it. Includes no character names, realm or gold."
+        end, true)
+    )
+
+    layout:AddInitializer(
+        CreateSettingsButtonInitializer("Ideas or questions?", "Share an idea", function()
+            ns.ShowIdeas()
+        end, function()
+            return "The address of the board where Flight Path Labs hears ideas and "
+                .. "answers questions, ready to copy."
+        end, true)
+    )
+
     Settings.RegisterAddOnCategory(category)
 
     -- The click and the keys have a page of their own beneath this one.

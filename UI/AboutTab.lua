@@ -180,7 +180,9 @@ local function Sections()
                     .. "needed to track a fault down (versions, your settings, any errors and "
                     .. "a short log) into a box you can copy, and tells you where to paste it. "
                     .. "It includes no character names, realm or gold.",
-                "Ideas are welcome at the same address.",
+                "Ideas and questions are welcome too. Press Share an idea, or type "
+                    .. "/gw idea, for the address of the board where they go. Other "
+                    .. "players' ideas are there as well, for all the Flight Path Labs addons.",
             },
         },
         {
@@ -299,6 +301,14 @@ local function AddMasthead(content)
     report:SetText("Report a problem")
     report:SetScript("OnClick", function()
         ns.ShowReport()
+    end)
+
+    local idea = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    idea:SetSize(150, 22)
+    idea:SetPoint("LEFT", report, "RIGHT", 8, 0)
+    idea:SetText("Share an idea")
+    idea:SetScript("OnClick", function()
+        ns.ShowIdeas()
     end)
 
     return mount

@@ -11,9 +11,16 @@ local addonName, ns = ...
 -- What's gathered is about the addon and its surroundings, not the
 -- player: no character names, no realm, no gold. It's shown in full
 -- before anything is copied, so there are no surprises in it.
+--
+-- Beside it, a smaller window for ideas and questions, which go to the
+-- discussion board all the Flight Path Labs addons share.
 
 -- Where reports go.
 local ISSUES_URL = "https://github.com/flightpathlabs/GoldWise/issues/new/choose"
+
+-- Where ideas and questions go. Written without the https:// so it's
+-- short enough to type, if copying doesn't work out.
+local IDEAS_URL = "github.com/flightpathlabs/feedback"
 
 local WIDTH, HEIGHT = 640, 480
 
@@ -148,19 +155,20 @@ local function ReportText()
     return table.concat(lines, "\n")
 end
 
--- The window ------------------------------------------------------------------
+-- The windows -----------------------------------------------------------------
 
 -- How far down the header runs: two lines of instruction and the address.
 local HEADER_HEIGHT = 92
 
-local window
+local window, ideasWindow
 
-local function Create()
-    local frame = CreateFrame("Frame", "GoldwiseReport", UIParent, "ButtonFrameTemplate")
-    frame:SetSize(WIDTH, HEIGHT)
+-- A movable window in the game's own style, closed by Escape.
+local function NewWindow(name, title, width, height)
+    local frame = CreateFrame("Frame", name, UIParent, "ButtonFrameTemplate")
+    frame:SetSize(width, height)
     frame:SetPoint("CENTER")
-    frame:SetTitle("Goldwise: report a problem")
-    -- No portrait: the header is all words, and they need the room.
+    frame:SetTitle(title)
+    -- No portrait: these windows are all words, and they need the room.
     ButtonFrameTemplate_HidePortrait(frame)
     frame:SetFrameStrata("DIALOG")
     frame:SetToplevel(true)
@@ -177,6 +185,31 @@ local function Create()
     frame:Hide()
 
     table.insert(UISpecialFrames, frame:GetName())
+    return frame
+end
+
+-- An address in a box of its own, so it can be copied. It's there to be
+-- copied, not edited: whatever is typed is put back.
+local function NewAddressBox(parent, url, width)
+    local address = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    address:SetSize(width, 20)
+    address:SetAutoFocus(false)
+    address:SetText(url)
+    address:SetCursorPosition(0)
+    address:HookScript("OnTextChanged", function(self, byPlayer)
+        if byPlayer then
+            self:SetText(url)
+            self:HighlightText()
+        end
+    end)
+    address:HookScript("OnEscapePressed", function()
+        parent:Hide()
+    end)
+    return address
+end
+
+local function Create()
+    local frame = NewWindow("GoldwiseReport", "Goldwise: report a problem", WIDTH, HEIGHT)
 
     -- The panel the report sits in, below the header and above the buttons.
     frame.Inset:ClearAllPoints()
@@ -191,20 +224,8 @@ local function Create()
     second:SetPoint("TOPLEFT", first, "BOTTOMLEFT", 0, -8)
     second:SetText("2. Paste it into a new report at this address:")
 
-    -- The address, in a box of its own so it can be copied too.
-    local address = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
-    address:SetSize(WIDTH - 48, 20)
+    local address = NewAddressBox(frame, ISSUES_URL, WIDTH - 48)
     address:SetPoint("TOPLEFT", second, "BOTTOMLEFT", 6, -6)
-    address:SetAutoFocus(false)
-    address:SetText(ISSUES_URL)
-    address:SetCursorPosition(0)
-    -- It's there to be copied, not edited. Put back whatever is typed.
-    address:HookScript("OnTextChanged", function(self, byPlayer)
-        if byPlayer then
-            self:SetText(ISSUES_URL)
-            self:HighlightText()
-        end
-    end)
 
     -- Blizzard's own scrolling text box. It keeps the cursor in view and
     -- takes the keyboard when clicked, which a bare edit box doesn't.
@@ -256,4 +277,72 @@ function ns.ShowReport()
     window.Report:SetCursorPosition(0)
     window.Report:ClearFocus()
     window:Show()
+end
+
+local IDEAS_WIDTH, IDEAS_HEIGHT = 480, 214
+
+local function CreateIdeas()
+    local frame =
+        NewWindow("GoldwiseIdeas", "Goldwise: ideas and questions", IDEAS_WIDTH, IDEAS_HEIGHT)
+
+    frame.Inset:ClearAllPoints()
+    frame.Inset:SetPoint("TOPLEFT", 8, -26)
+    frame.Inset:SetPoint("BOTTOMRIGHT", -8, 32)
+
+    local textWidth = IDEAS_WIDTH - 40
+
+    local welcome = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    welcome:SetPoint("TOPLEFT", 20, -40)
+    welcome:SetWidth(textWidth)
+    welcome:SetJustifyH("LEFT")
+    welcome:SetSpacing(3)
+    welcome:SetText(
+        "Ideas, questions, or something you'd change: all are welcome, for Goldwise "
+            .. "and for the other Flight Path Labs addons."
+    )
+
+    local how = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    how:SetPoint("TOPLEFT", welcome, "BOTTOMLEFT", 0, -12)
+    how:SetWidth(textWidth)
+    how:SetJustifyH("LEFT")
+    how:SetText("Press Ctrl+C to copy this address, then paste it into your web browser:")
+
+    local address = NewAddressBox(frame, IDEAS_URL, textWidth - 6)
+    address:SetPoint("TOPLEFT", how, "BOTTOMLEFT", 6, -8)
+    frame.Address = address
+
+    local others = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    others:SetPoint("TOPLEFT", address, "BOTTOMLEFT", -6, -12)
+    others:SetWidth(textWidth)
+    others:SetJustifyH("LEFT")
+    others:SetTextColor(unpack(ns.Theme.MUTED))
+    others:SetText(
+        "Other players' ideas are there too. If yours is already there, adding to it helps."
+    )
+
+    local report = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    report:SetSize(150, 22)
+    report:SetPoint("BOTTOMRIGHT", -8, 5)
+    report:SetText("Report a problem")
+    report:SetScript("OnClick", function()
+        frame:Hide()
+        ns.ShowReport()
+    end)
+
+    -- The address keeps the keyboard while it's selected, so let go of it
+    -- along with the window.
+    frame:SetScript("OnHide", function()
+        address:ClearFocus()
+    end)
+
+    return frame
+end
+
+--- Opens a small window with the address for ideas and questions, chosen
+--- and ready to copy.
+function ns.ShowIdeas()
+    ideasWindow = ideasWindow or CreateIdeas()
+    ideasWindow:Show()
+    ideasWindow.Address:SetFocus()
+    ideasWindow.Address:HighlightText()
 end

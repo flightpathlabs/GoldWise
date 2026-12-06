@@ -16,6 +16,10 @@ the `dev` branch.
   mount up. A creature killed only once or twice shows what it dropped
   and no figure, and a guess from similar creatures needs plenty of their
   kills behind it before it's shown at all.
+- **Somewhere to send ideas.** Share an idea, beside Report a problem on
+  the About tab and at the foot of the options, or `/gw idea`, gives the
+  address of a board for ideas and questions about any Flight Path Labs
+  addon, ready to copy.
 
 **Fixed**
 

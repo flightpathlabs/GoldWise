@@ -723,8 +723,10 @@ SlashCmdList.GOLDWISE = function(message)
         ShowPointedAtTree()
     elseif command == "check" then
         ns.RunCheck()
-    elseif command == "report" or command == "bug" or command == "feedback" then
+    elseif command == "report" or command == "bug" then
         ns.ShowReport()
+    elseif command == "idea" or command == "ideas" or command == "feedback" then
+        ns.ShowIdeas()
     elseif command == "news" or command == "new" then
         ns.ShowWindow()
         ns.ShowNewsBeside(window)
